@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Мои финансы</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/4.1.1/tesseract.min.js"></script>
+<style>
+:root{--bg:#F2F4F1;--card:#fff;--ink:#16211D;--mute:#6B7771;--line:#E3E8E4;--up:#0F7B5F;--dn:#C23B22;--track:#E6EBE7;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1512;--card:#18201C;--ink:#E8EFEA;--mute:#8E9A93;--line:#26302B;--up:#3CCB9E;--dn:#FF7A5C;--track:#26302B;color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+main{max-width:520px;margin:0 auto;padding:20px 16px 24px}
+h1{font-size:15px;font-weight:500;color:var(--mute);margin:8px 0 2px}
+h2{font-size:18px;font-weight:600;margin:28px 0 12px}
+.big{font-size:36px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.dn{color:var(--dn)}.mute{color:var(--mute)}
+.card{background:var(--card);border-radius:16px;border:1px solid var(--line)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:0;border-bottom:1px solid var(--line);width:100%;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.card>.row:last-child{border-bottom:0}
+.item{padding:12px 16px;border-bottom:1px solid var(--line)}
+.card>.item:last-child{border-bottom:0}
+.top{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.sub{font-size:12.5px;color:var(--mute)}
+.seg{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;scrollbar-width:none}
+.seg button{border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px inherit;padding:8px 14px;border-radius:20px;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.bar{height:6px;border-radius:3px;background:var(--track);margin-top:8px;overflow:hidden}
+.bar b{display:block;height:100%;border-radius:3px;background:var(--up)}
+.bar.over b{background:var(--dn)}
+.in{display:block;width:100%;margin-top:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:12px;font:inherit;font-size:16px}
+textarea.in{resize:vertical}
+.btn{display:block;width:100%;margin-top:12px;border:0;border-radius:12px;padding:13px;background:var(--ink);color:var(--bg);font:600 16px inherit;cursor:pointer}
+.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.lnk{border:0;background:none;color:var(--up);font:600 15px inherit;padding:8px 0;cursor:pointer}
+.msg{margin-top:14px;font-size:14px}
+.note{font-size:12.5px;color:var(--mute);margin-top:12px}
+.tb{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(env(safe-area-inset-bottom,0px) + 6px)}
+.tb button{flex:1;border:0;background:none;color:var(--mute);font:500 12px inherit;padding:8px 4px;cursor:pointer}
+.tb button[aria-pressed="true"]{color:var(--up)}
+.chip{display:inline-block;padding:4px 10px;border-radius:12px;border:1px solid var(--line);font-size:13px;background:var(--card)}
+label.sub{display:block;margin-top:10px}
+select.in{-webkit-appearance:none;appearance:none}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div class="ov" id="ov" hidden style="position:fixed;inset:0;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top,0px)+16px) 16px 60px;z-index:20"></div>
+<nav id="tb" class="tb" hidden>
+ <button data-tab="home" aria-pressed="true">Главная</button>
+ <button data-tab="ops">Операции</button>
+ <button data-tab="acc">Счета</button>
+ <button data-tab="more">Ещё</button>
+</nav>
+<input type="file" id="fi" accept="application/pdf" hidden>
+<input type="file" id="ii" accept="image/*" hidden>
+<script>
+const $=id=>document.getElementById(id),app=$('app'),ov=$('ov');
+const nf=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const m=n=>nf.format(n)+'\u00A0₽';
+const s=n=>(n>0?'+':n<0?'−':'')+nf.format(Math.abs(n))+'\u00A0₽';
+const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cls=n=>n>0?'up':n<0?'dn':'';
+const todayISO=()=>new Date().toISOString().slice(0,10);
+const dmy=d=>d.slice(8,10)+'.'+d.slice(5,7)+'.'+d.slice(0,4);
+const ymOf=d=>d.slice(0,7);
+
+/* ---------- данные ---------- */
+const ACC={cur:{n:'Текущий (Black Premium)'},cred:{n:'Кредитная карта 5169'},fam:{n:'Семейный (Мария Щ.)'},sav:{n:'Накопительный 50'}};
+const CATS_EXP=['Продукты','Кафе','Транспорт','Коммунальные платежи','Дом','Здоровье','Красота','Связь и интернет','Налоги','Подписки и сервисы','Семья','Собака','Путешествия','Подарки','Дочка','Одежда и обувь','Развлечения','Хобби','Маркетплейсы','Прочее'];
+const SUB_KID=['Одежда','Книги','Сад','Кружки','Мероприятия','Еда','Гигиена','Игрушки'];
+const CATS_INC=['Зарплата','Декретные','Переводы от других людей','Кэшбэк','Подарки','Проценты на остаток','Прочие доходы'];
+const START='2026-01-01';
+
+let PIN='',D=null; // D = decrypted data object
+function blank(){return {ops:[],budgets:{},credLimit:50000,famLimits:[{from:'2026-12-01',v:120000}],bkAt:0}}
+
+const te=new TextEncoder(),td=new TextDecoder();
+const b64=u=>btoa(String.fromCharCode(...u)),ub=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+async function dk(pin,salt){const k=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function seal(t,pin){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const c=await crypto.subtle.encrypt({name:'AES-GCM',iv},await dk(pin,salt),te.encode(t));return JSON.stringify({s:b64(salt),i:b64(iv),c:b64(new Uint8Array(c))})}
+async function unseal(blob,pin){const o=JSON.parse(blob);return td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.i)},await dk(pin,ub(o.s)),ub(o.c)))}
+const getBlob=()=>{try{return localStorage.getItem('fin')}catch(e){return null}};
+async function save(){try{localStorage.setItem('fin',await seal(JSON.stringify(D),PIN))}catch(e){}}
+
+const PINRE=/^\d{6,}$/;
+function nav(on){$('tb').hidden=!on}
+function lock(msg){
+  ov.hidden=true;nav(false);
+  const has=!!getBlob();
+  app.innerHTML=`<h1>Мои финансы</h1><div class="big" style="font-size:28px">${has?'Введите PIN':'Первый вход'}</div>
+  <p class="sub">Данные хранятся только на этом устройстве, в зашифрованном виде.</p>
+  <input class="in" id="pin" type="password" inputmode="numeric" placeholder="PIN (не короче 6 цифр)" autocomplete="off">
+  ${has?'':'<input class="in" id="pin2" type="password" inputmode="numeric" placeholder="Повторите PIN" autocomplete="off">'}
+  <button class="btn" id="go">${has?'Войти':'Создать и войти'}</button>
+  ${has?'<button class="lnk" id="rs">Сбросить всё (удалить данные)</button>':''}
+  <div class="msg dn" id="msg">${esc(msg||'')}</div>`;
+  $('go').onclick=async()=>{
+    const pin=$('pin').value,msgE=$('msg');
+    if(!PINRE.test(pin)){msgE.textContent='PIN — не короче 6 цифр.';return}
+    try{
+      if(has){D=JSON.parse(await unseal(getBlob(),pin));PIN=pin}
+      else{if(pin!==$('pin2').value){msgE.textContent='PIN не совпадает.';return}D=blank();PIN=pin;await save()}
+    }catch(e){msgE.textContent='Неверный PIN.';return}
+    start();
+  };
+  if(has)$('rs').onclick=()=>{if(confirm('Удалить все данные безвозвратно?')){try{localStorage.removeItem('fin')}catch(e){}lock()}};
+}
+
+/* ---------- классификация ---------- */
+const RULES=[
+ [/перевод кэшбэка|кэшбэк/i,{t:'income',c:'Кэшбэк'}],
+ [/проценты на остаток/i,{t:'income',c:'Проценты на остаток'}],
+ [/долгосрочные сбережения/i,{t:'transfer',to:'sav'}],
+ [/перевод с договора|внутренний перевод на договор|перевод себе|внешний перевод по номеру телефона/i,{t:'transfer',to:null}],
+ [/пополнение брокерского/i,{t:'invest'}],
+ [/ozon\s*банк|wb\s*банк|YM\*|wildberries|ozon/i,{t:'expense',c:'Маркетплейсы'}],
+ [/metro|vkusvill|fix\s*price|перекрёст|пятёрочк|лента|azbuka/i,{t:'expense',c:'Продукты'}],
+ [/mos\.transport|метрополитен|такси|taxi/i,{t:'expense',c:'Транспорт'}],
+ [/nalog\.ru|налогов/i,{t:'expense',c:'Налоги'}],
+ [/t-mobile|mbank|связь/i,{t:'expense',c:'Связь и интернет'}],
+ [/estetik|клиник|медиц|аптек/i,{t:'expense',c:'Здоровье'}],
+ [/t-ins\.|страхов/i,{t:'expense',c:'Подписки и сервисы'}],
+ [/afisha|кино|концерт/i,{t:'expense',c:'Развлечения'}],
+ [/cofix|кафе|ресторан|фастфуд|вкусно/i,{t:'expense',c:'Кафе'}],
+];
+function classify(desc){
+  for(const [re,r] of RULES) if(re.test(desc)) return Object.assign({},r);
+  return {t:'expense',c:'Прочее'};
+}
+
+/* ---------- PDF импорт ---------- */
+if(typeof pdfjsLib!=='undefined') pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+async function extractPdfText(file){
+  const buf=await file.arrayBuffer();
+  const doc=await pdfjsLib.getDocument({data:buf}).promise;
+  let out='';
+  for(let i=1;i<=doc.numPages;i++){
+    const page=await doc.getPage(i),tc=await page.getTextContent();
+    out+=tc.items.map(it=>it.str).join(' ')+' ';
+  }
+  return out;
+}
+const PDFRE=/(\d{2}\.\d{2}\.\d{4})\s+(\d{2}:\d{2})\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}:\d{2})\s+([+-][\d\s]+[.,]\d{2})\s*₽\s+([+-][\d\s]+[.,]\d{2})\s*₽\s+(.+?)\s+(\d{4}|—)(?=\s\d{2}\.\d{2}\.\d{4}\s\d{2}:\d{2}|\s*Пополнения:|\s*$)/g;
+function parsePdfText(text){
+  const norm=text.replace(/\s+/g,' ').trim(),out=[];
+  let mm;PDFRE.lastIndex=0;
+  while((mm=PDFRE.exec(norm))){
+    const d=mm[3].split('.').reverse().join('-'),amt=parseFloat(mm[6].replace(/\s/g,'').replace(',','.'));
+    out.push({date:d,amount:amt,desc:mm[7].trim(),card:mm[8]});
+  }
+  return out;
+}
+let STAGE=[];
+async function handlePdf(e){
+  const f=e.target.files[0];if(!f)return;e.target.value='';
+  try{
+    const text=await extractPdfText(f),rows=parsePdfText(text);
+    if(!rows.length){alert('Не удалось найти операции в файле. Попробуйте другой PDF или добавьте операции вручную.');return}
+    STAGE=rows.map(r=>Object.assign({date:r.date,amount:r.amount,desc:r.desc,account:STAGE_ACC||'cur'},classify(r.desc)));
+    TAB='stage';view();
+  }catch(err){alert('Не удалось прочитать PDF: '+(err&&err.message||err))}
+}
+let STAGE_ACC='cur';
+function importPdfFor(acc){STAGE_ACC=acc;$('fi').click()}
+
+/* ---------- OCR для скриншотов (семейная карта) ---------- */
+async function handleImg(e){
+  const f=e.target.files[0];if(!f)return;e.target.value='';
+  const msg=$('ocrmsg');if(msg)msg.textContent='Распознаю…';
+  try{
+    if(typeof Tesseract==='undefined')throw new Error('Распознавание недоступно');
+    const {data}=await Tesseract.recognize(f,'rus');
+    $('ocrtext').value=data.text;
+    if(msg)msg.textContent='Готово. Проверьте текст и заполните поля ниже вручную.';
+  }catch(err){if(msg)msg.textContent='Не удалось распознать: '+(err&&err.message||err)+'. Заполните поля вручную.'}
+}
+
+/* ---------- операции: добавление/разрешение переводов ---------- */
+function addOp(o){D.ops.push(Object.assign({id:Date.now()+Math.random().toString(16).slice(2)},o));save()}
+function commitStage(){
+  STAGE.forEach(r=>{
+    if(r.t==='transfer'&&!r.to){addOp({date:r.date,amount:r.amount,account:r.account,type:'transfer_pending',cat:'',desc:r.desc})}
+    else if(r.t==='transfer'){addOp({date:r.date,amount:r.amount,account:r.account,type:'transfer',to:r.to,cat:'',desc:r.desc});
+      addOp({date:r.date,amount:-r.amount,account:r.to,type:'transfer',to:r.account,cat:'',desc:'Перевод с «'+ACC[r.account].n+'»'});}
+    else if(r.t==='invest'){addOp({date:r.date,amount:r.amount,account:r.account,type:'invest',cat:'',desc:r.desc})}
+    else{addOp({date:r.date,amount:r.amount,account:r.account,type:r.t,cat:r.c,sub:'',desc:r.desc})}
+  });
+  STAGE=[];TAB='ops';view();
+}
+function resolveTransfer(id,to){
+  const o=D.ops.find(x=>x.id===id);if(!o)return;
+  o.type='transfer';o.to=to;
+  addOp({date:o.date,amount:-o.amount,account:to,type:'transfer',to:o.account,desc:'Перевод с «'+ACC[o.account].n+'»'});
+  save();redraw();
+}
+
+/* ---------- отрисовка ---------- */
+let TAB='home';
+function monthOps(ym){return D.ops.filter(o=>ymOf(o.date)===ym)}
+function sumBy(ops,pred){return ops.filter(pred).reduce((x,o)=>x+o.amount,0)}
+function curYM(){return SEL_YM||todayISO().slice(0,7)}
+let SEL_YM=null;
+function monthSeg(){
+  const now=new Date(),opts=[];
+  for(let i=0;i<12;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const ym=d.toISOString().slice(0,7);if(ym<START.slice(0,7))break;opts.push(ym)}
+  return `<div class="seg">${opts.map(y=>`<button data-ym="${y}" aria-pressed="${y===curYM()}">${y.slice(5,7)}.${y.slice(0,4)}</button>`).join('')}</div>`;
+}
+function homeHtml(){
+  const ym=curYM(),ops=monthOps(ym);
+  const exp=-sumBy(ops,o=>o.type==='expense'),inc=sumBy(ops,o=>o.type==='income');
+  const byCat={};ops.filter(o=>o.type==='expense').forEach(o=>{byCat[o.cat]=(byCat[o.cat]||0)+(-o.amount)});
+  const rows=Object.keys(byCat).sort((a,b)=>byCat[b]-byCat[a]).map(c=>{
+    const v=byCat[c],bud=+D.budgets[c]||0,over=bud&&v>bud,p=bud?Math.min(100,v/bud*100):0;
+    return `<div class="item"><div class="top"><span>${esc(c)}</span><b>${m(v)}${bud?' / '+m(bud):''}</b></div>${bud?`<div class="bar${over?' over':''}"><b style="width:${Math.max(p,2)}%"></b></div>`:''}</div>`;
+  }).join('')||'<div class="item sub">Трат пока нет</div>';
+  const cred=credBalance(),fam=famStatus(ym);
+  return `<h1>Мои финансы</h1>${monthSeg()}
+  <div class="card" style="margin-top:12px">
+   <div class="item"><div class="top"><span>Траты за месяц</span><b class="dn">${m(exp)}</b></div></div>
+   <div class="item"><div class="top"><span>Доходы за месяц</span><b class="up">${m(inc)}</b></div></div>
+  </div>
+  <h2>Кредитная карта</h2><div class="card"><div class="item"><div class="top"><span>Должны из лимита ${m(D.credLimit)}</span><b class="${cred>0?'dn':''}">${cred>0?'−'+nf.format(cred)+'\u00A0₽':'0,00 ₽'}</b></div><div class="bar${cred>D.credLimit?' over':''}"><b style="width:${Math.max(Math.min(cred/D.credLimit*100,100),0)}%"></b></div></div></div>
+  <h2>Семейный счёт (лимит мужа)</h2><div class="card"><div class="item"><div class="top"><span>Потрачено из ${m(fam.limit)} (${ym})</span><b class="${fam.spent>fam.limit?'dn':''}">${m(fam.spent)}</b></div><div class="bar${fam.spent>fam.limit?' over':''}"><b style="width:${Math.max(Math.min(fam.spent/fam.limit*100,100),0)}%"></b></div></div></div>
+  <h2>План / факт по категориям</h2><div class="card">${rows}</div>
+  <button class="btn ghost" data-tab="more">Настроить план по категориям</button>`;
+}
+function credBalance(){
+  return -D.ops.filter(o=>o.account==='cred'&&o.date>=START).reduce((x,o)=>x+o.amount,0);
+}
+function famStatus(ym){
+  const lims=D.famLimits.slice().sort((a,b)=>a.from<b.from?-1:1);
+  let limit=lims.length?lims[0].v:0;
+  lims.forEach(l=>{if(l.from.slice(0,7)<=ym)limit=l.v});
+  const spent=-sumBy(monthOps(ym),o=>o.account==='fam'&&o.type==='expense');
+  return {limit,spent};
+}
+function opsHtml(){
+  const pend=D.ops.filter(o=>o.type==='transfer_pending');
+  const list=D.ops.filter(o=>o.type!=='transfer_pending').slice().sort((a,b)=>a.date<b.date?1:-1).slice(0,60);
+  const row=o=>`<div class="item"><div class="top"><span class="nm">${esc(o.desc||o.cat||'')}${o.cat?' · '+esc(o.cat)+(o.sub?' · '+esc(o.sub):''):''}</span><b class="${cls(o.amount)}">${s(o.amount)}</b></div><div class="top sub"><span>${dmy(o.date)} · ${esc(ACC[o.account].n)}${o.type==='transfer'?' · перевод':o.type==='invest'?' · инвестиции':''}</span><span class="xr" data-editop="${o.id}">изменить</span></div></div>`;
+  return `<h1>Операции</h1>
+  <button class="btn" data-addop="1">Добавить операцию вручную</button>
+  ${pend.length?`<h2>Нужно уточнить переводы (${pend.length})</h2><div class="card">${pend.map(o=>`<div class="item"><div class="top"><span>${esc(o.desc)}</span><b>${s(o.amount)}</b></div><div class="sub">${dmy(o.date)} · ${esc(ACC[o.account].n)}</div><label class="sub">Куда ушёл / откуда пришёл перевод</label><select class="in" data-resolve="${o.id}"><option value="">Выбрать счёт…</option>${Object.keys(ACC).filter(a=>a!==o.account).map(a=>`<option value="${a}">${esc(ACC[a].n)}</option>`).join('')}</select></div>`).join('')}</div>`:''}
+  <h2>Последние операции</h2><div class="card">${list.map(row).join('')||'<div class="item sub">Операций нет</div>'}</div>`;
+}
+function accHtml(){
+  return `<h1>Счета</h1><div class="card">${Object.keys(ACC).map(a=>{
+    const bal=sumBy(D.ops.filter(o=>o.date>=START),o=>o.account===a);
+    return `<div class="row" data-accview="${a}"><span>${esc(ACC[a].n)}</span><b>${a==='cred'?'−'+nf.format(credBalance())+'\u00A0₽':m(bal)}</b></div>`;
+  }).join('')}</div>
+  <h2>Загрузить выписку (PDF)</h2><div class="card"><div class="item"><label class="sub">Счёт</label><select class="in" id="pdfacc"><option value="cur">Текущий</option><option value="cred">Кредитная карта</option><option value="sav">Накопительный</option></select><button class="btn" id="pdfbtn">Выбрать файл PDF</button></div></div>
+  <h2>Семейный счёт (скриншоты)</h2><div class="card"><div class="item">
+   <button class="btn ghost" id="ocrbtn">Распознать скриншот</button>
+   <div class="sub" id="ocrmsg" style="margin-top:8px"></div>
+   <label class="sub">Распознанный текст (для справки)</label><textarea class="in" id="ocrtext" rows="4" readonly></textarea>
+   <label class="sub">Дата</label><input class="in" id="fd" type="date" value="${todayISO()}">
+   <label class="sub">Сумма (расход — просто число, напр. 1279.20)</label><input class="in" id="fa" type="number" inputmode="decimal">
+   <label class="sub">Описание</label><input class="in" id="fdesc" type="text" placeholder="Например, БЕЛКА ПАРК">
+   <label class="sub">Категория</label><select class="in" id="fcat">${CATS_EXP.map(c=>`<option>${c}</option>`).join('')}</select>
+   <div id="fsubwrap" style="display:none"><label class="sub">Подкатегория (Дочка)</label><select class="in" id="fsub">${SUB_KID.map(c=>`<option>${c}</option>`).join('')}</select></div>
+   <button class="btn" id="faddbtn">Добавить расход по семейному счёту</button>
+  </div></div>
+  <h2>Лимит по кредитке</h2><div class="card"><div class="item"><input class="in" id="credlim" type="number" value="${D.credLimit}"><button class="btn" id="credsave">Сохранить лимит</button></div></div>
+  <h2>Лимит по семейному счёту</h2><div class="card">${D.famLimits.slice().sort((a,b)=>a.from<b.from?1:-1).map(l=>`<div class="item sub">с ${dmy(l.from)}: ${m(l.v)}</div>`).join('')}
+  <div class="item"><label class="sub">Новый лимит с 1 числа</label><input class="in" id="famlim" type="number" placeholder="Сумма"><input class="in" id="famfrom" type="date" value="${todayISO().slice(0,8)}01"><button class="btn" id="famsave">Сохранить лимит</button></div></div>`;
+}
+function stageHtml(){
+  return `<h1>Проверьте операции перед добавлением</h1><p class="sub">Найдено ${STAGE.length}. Проверьте суммы и категории, уберите лишнее, затем подтвердите.</p>
+  <div class="card">${STAGE.map((r,i)=>`<div class="item"><div class="top"><span class="nm">${esc(r.desc)}</span><b class="${cls(r.amount)}">${s(r.amount)}</b></div><div class="top sub"><span>${dmy(r.date)}</span><span class="xr" data-stagedel="${i}">убрать</span></div>${r.t==='expense'||r.t==='income'?`<select class="in" data-stagecat="${i}">${(r.t==='income'?CATS_INC:CATS_EXP).map(c=>`<option${c===r.c?' selected':''}>${c}</option>`).join('')}</select>`:`<div class="sub" style="margin-top:6px">${r.t==='transfer'?'Перевод между своими счетами'+(r.to?' → '+ACC[r.to].n:' (уточним после добавления)'):'Пополнение инвестиций'}</div>`}</div>`).join('')}</div>
+  <button class="btn" id="stagecommit">Добавить все операции</button>
+  <button class="btn ghost" id="stagecancel">Отменить</button>`;
+}
+function moreHtml(){
+  return `<h1>Ещё</h1>
+  <h2>План по категориям (в месяц)</h2><div class="card">${CATS_EXP.map(c=>`<div class="item"><div class="top"><span>${c}</span><input class="in" style="width:140px;display:inline-block;margin:0" data-bud="${esc(c)}" type="number" value="${D.budgets[c]||''}" placeholder="0"></div></div>`).join('')}</div>
+  <h2>Резервная копия</h2><div class="card"><div class="item"><label class="sub">Фраза для шифрования копии</label><input class="in" id="bkp" type="password"><button class="btn" id="bkf">Сохранить файлом</button><button class="btn ghost" id="bkc">Скопировать текстом</button>
+  <label class="sub" style="margin-top:16px">Восстановление: текст копии</label><textarea class="in" id="bkt" rows="3"></textarea><button class="btn" id="bki">Восстановить</button><div class="sub" id="bkm" style="margin-top:8px"></div></div></div>
+  <button class="btn ghost" id="lkbtn">Заблокировать</button>`;
+}
+function redraw(){view()}
+function view(){
+  if(TAB==='stage'){ov.hidden=false;ov.innerHTML=stageHtml();bindStage();return}
+  ov.hidden=true;nav(true);
+  app.innerHTML=TAB==='home'?homeHtml():TAB==='ops'?opsHtml():TAB==='acc'?accHtml():moreHtml();
+  document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===TAB)));
+  bindMain();
+}
+function bindStage(){
+  $('stagecommit').onclick=commitStage;
+  $('stagecancel').onclick=()=>{STAGE=[];TAB='ops';view()};
+  ov.querySelectorAll('[data-stagecat]').forEach(s=>s.onchange=e=>{STAGE[+e.target.dataset.stagecat].c=e.target.value});
+  ov.querySelectorAll('[data-stagedel]').forEach(b=>b.onclick=e=>{STAGE.splice(+e.target.dataset.stagedel,1);view()});
+}
+function bindMain(){
+  document.querySelectorAll('.tb button,[data-tab]').forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;view()});
+  document.querySelectorAll('[data-ym]').forEach(b=>b.onclick=()=>{SEL_YM=b.dataset.ym;view()});
+  if(TAB==='ops'){
+    document.querySelectorAll('[data-resolve]').forEach(s=>s.onchange=e=>{if(e.target.value)resolveTransfer(e.target.dataset.resolve,e.target.value)});
+    const ab=document.querySelector('[data-addop]');if(ab)ab.onclick=manualOpForm;
+  }
+  if(TAB==='acc'){
+    $('pdfbtn').onclick=()=>importPdfFor($('pdfacc').value);
+    $('ocrbtn').onclick=()=>$('ii').click();
+    $('fcat').onchange=e=>$('fsubwrap').style.display=e.target.value==='Дочка'?'block':'none';
+    $('faddbtn').onclick=()=>{
+      const a=parseFloat($('fa').value);if(!a){alert('Укажите сумму.');return}
+      addOp({date:$('fd').value,amount:-Math.abs(a),account:'fam',type:'expense',cat:$('fcat').value,sub:$('fcat').value==='Дочка'?$('fsub').value:'',desc:$('fdesc').value||$('fcat').value});
+      TAB='home';view();
+    };
+    $('credsave').onclick=()=>{D.credLimit=+$('credlim').value||0;save();view()};
+    $('famsave').onclick=()=>{const v=+$('famlim').value,d=$('famfrom').value;if(v&&d){D.famLimits.push({from:d,v});save();view()}};
+  }
+  if(TAB==='more'){
+    document.querySelectorAll('[data-bud]').forEach(i=>i.onchange=e=>{D.budgets[e.target.dataset.bud]=+e.target.value||0;save()});
+    $('lkbtn').onclick=()=>{D=null;PIN='';lock()};
+    const bm=t=>{$('bkm').textContent=t};
+    $('bkf').onclick=async()=>{const p=$('bkp').value;if(p.length<8){bm('Фраза не короче 8 символов.');return}const text='FINBK1:'+await seal(JSON.stringify(D),p);const file=new File([text],'finance-backup-'+todayISO()+'.txt',{type:'text/plain'});try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}}catch(e){}const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),4000)};
+    $('bkc').onclick=async()=>{const p=$('bkp').value;if(p.length<8){bm('Фраза не короче 8 символов.');return}const text='FINBK1:'+await seal(JSON.stringify(D),p);try{await navigator.clipboard.writeText(text);bm('Скопировано.')}catch(e){bm('Не удалось скопировать.')}};
+    $('bki').onclick=async()=>{const p=$('bkp').value,t=$('bkt').value.trim();if(!t.startsWith('FINBK1:')){bm('Это не похоже на копию.');return}try{D=JSON.parse(await unseal(t.slice(7),p));await save();bm('Восстановлено.');view()}catch(e){bm('Неверная фраза или повреждённая копия.')}};
+  }
+}
+function manualOpForm(){
+  const html=`<h1>Новая операция</h1>
+  <label class="sub">Счёт</label><select class="in" id="mAcc">${Object.keys(ACC).map(a=>`<option value="${a}">${ACC[a].n}</option>`).join('')}</select>
+  <label class="sub">Тип</label><select class="in" id="mType"><option value="expense">Расход</option><option value="income">Доход</option><option value="transfer">Перевод между счетами</option></select>
+  <div id="mToWrap" style="display:none"><label class="sub">На счёт</label><select class="in" id="mTo">${Object.keys(ACC).map(a=>`<option value="${a}">${ACC[a].n}</option>`).join('')}</select></div>
+  <label class="sub">Дата</label><input class="in" id="mDate" type="date" value="${todayISO()}">
+  <label class="sub">Сумма</label><input class="in" id="mAmt" type="number" inputmode="decimal">
+  <div id="mCatWrap"><label class="sub">Категория</label><select class="in" id="mCat">${CATS_EXP.map(c=>`<option>${c}</option>`).join('')}</select></div>
+  <div id="mSubWrap" style="display:none"><label class="sub">Подкатегория</label><select class="in" id="mSub">${SUB_KID.map(c=>`<option>${c}</option>`).join('')}</select></div>
+  <label class="sub">Описание</label><input class="in" id="mDesc" type="text">
+  <button class="btn" id="mSave">Сохранить</button><button class="btn ghost" id="mCancel">Отмена</button>`;
+  ov.hidden=false;ov.innerHTML=html;
+  $('mType').onchange=e=>{const t=e.target.value;$('mToWrap').style.display=t==='transfer'?'block':'none';$('mCatWrap').style.display=t==='transfer'?'none':'block';if(t==='income')$('mCat').innerHTML=CATS_INC.map(c=>`<option>${c}</option>`).join('')};
+  $('mCat').onchange=e=>{$('mSubWrap').style.display=e.target.value==='Дочка'?'block':'none'};
+  $('mCancel').onclick=()=>{ov.hidden=true;TAB='ops';view()};
+  $('mSave').onclick=()=>{
+    const t=$('mType').value,a=Math.abs(parseFloat($('mAmt').value)||0);if(!a){alert('Укажите сумму.');return}
+    const acc=$('mAcc').value,date=$('mDate').value,desc=$('mDesc').value;
+    if(t==='transfer'){const to=$('mTo').value;if(to===acc){alert('Выберите другой счёт.');return}addOp({date,amount:-a,account:acc,type:'transfer',to,desc:desc||'Перевод на «'+ACC[to].n+'»'});addOp({date,amount:a,account:to,type:'transfer',to:acc,desc:desc||'Перевод с «'+ACC[acc].n+'»'})}
+    else{addOp({date,amount:t==='expense'?-a:a,account:acc,type:t,cat:$('mCat').value,sub:$('mCat').value==='Дочка'?$('mSub').value:'',desc:desc||$('mCat').value})}
+    ov.hidden=true;TAB='ops';view();
+  };
+}
+document.addEventListener('click',e=>{
+  const av=e.target.closest('[data-accview]');if(av){/* placeholder: could filter ops by account later */}
+});
+$('fi').onchange=handlePdf;$('ii').onchange=handleImg;
+function start(){TAB='home';view()}
+lock();
+</script>
+</body>
+</html>
