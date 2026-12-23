@@ -180,9 +180,11 @@ async function handleImg(e){
   const msg=$('ocrmsg');if(msg)msg.textContent='Распознаю…';
   try{
     if(typeof Tesseract==='undefined')throw new Error('Распознавание недоступно');
-    const {data}=await Tesseract.recognize(f,'rus');
+    const {data}=await Tesseract.recognize(f,'rus+eng');
     $('ocrtext').value=data.text;
-    if(msg)msg.textContent='Готово. Проверьте текст и заполните поля ниже вручную.';
+    const am=data.text.match(/[-+]?\d[\d\s]{0,7},?\d{0,2}\s*[₽PР]\b/);
+    if(am){const v=parseFloat(am[0].replace(/[^\d,.-]/g,'').replace(',','.'));if(v&&$('fa'))$('fa').value=Math.abs(v)}
+    if(msg)msg.textContent='Готово. Это лучшее, что смогло распознать браузерное OCR по такому мелкому тексту. Сверьте сумму и остальные поля, при ошибке — впишите вручную. Снимок одной операции (например, открыть её отдельную карточку в приложении банка) распознаётся заметно точнее, чем список.';
   }catch(err){if(msg)msg.textContent='Не удалось распознать: '+(err&&err.message||err)+'. Заполните поля вручную.'}
 }
 
