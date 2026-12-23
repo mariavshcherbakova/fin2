@@ -71,9 +71,9 @@ const ymOf=d=>d.slice(0,7);
 
 /* ---------- данные ---------- */
 const ACC={cur:{n:'Текущий (Black Premium)'},cred:{n:'Кредитная карта 5169'},fam:{n:'Семейный (Мария Щ.)'},sav:{n:'Накопительный 50'}};
-const CATS_EXP=['Продукты','Кафе','Транспорт','Коммунальные платежи','Дом','Здоровье','Красота','Связь и интернет','Налоги','Подписки и сервисы','Семья','Собака','Путешествия','Подарки','Дочка','Одежда и обувь','Развлечения','Хобби','Маркетплейсы','Прочее'];
+const CATS_EXP=['Продукты','Кафе','Транспорт','Коммунальные платежи','Дом','Здоровье','Красота','Связь и интернет','Налоги','Подписки и сервисы','Семья','Собака','Путешествия','Подарки','Дочка','Одежда и обувь','Развлечения','Хобби','Маркетплейсы','Прочее'].sort((a,b)=>a.localeCompare(b,'ru'));
 const SUB_KID=['Одежда','Книги','Сад','Кружки','Мероприятия','Еда','Гигиена','Игрушки'];
-const CATS_INC=['Зарплата','Декретные','Переводы от других людей','Кэшбэк','Подарки','Проценты на остаток','Прочие доходы'];
+const CATS_INC=['Зарплата','Декретные','Переводы от других людей','Кэшбэк','Подарки','Проценты на остаток','Прочие доходы'].sort((a,b)=>a.localeCompare(b,'ru'));
 const START='2026-01-01';
 
 let PIN='',D=null; // D = decrypted data object
@@ -116,8 +116,8 @@ const RULES=[
  [/перевод кэшбэка|кэшбэк/i,{t:'income',c:'Кэшбэк'}],
  [/проценты на остаток/i,{t:'income',c:'Проценты на остаток'}],
  [/долгосрочные сбережения/i,{t:'transfer',to:'sav'}],
- [/перевод с договора|внутренний перевод на договор|перевод себе|внешний перевод по номеру телефона/i,{t:'transfer',to:null}],
  [/пополнение брокерского/i,{t:'invest'}],
+ [/перевод с договора|внутренний перевод на договор|перевод себе|внешний перевод по номеру телефона/i,{t:'transfer',to:null}],
  [/ozon\s*банк|wb\s*банк|YM\*|wildberries|ozon/i,{t:'expense',c:'Маркетплейсы'}],
  [/metro|vkusvill|fix\s*price|перекрёст|пятёрочк|лента|azbuka/i,{t:'expense',c:'Продукты'}],
  [/mos\.transport|метрополитен|такси|taxi/i,{t:'expense',c:'Транспорт'}],
@@ -127,10 +127,11 @@ const RULES=[
  [/t-ins\.|страхов/i,{t:'expense',c:'Подписки и сервисы'}],
  [/afisha|кино|концерт/i,{t:'expense',c:'Развлечения'}],
  [/cofix|кафе|ресторан|фастфуд|вкусно/i,{t:'expense',c:'Кафе'}],
+ [/пополнение/i,{t:'income',c:'Прочие доходы'}],
 ];
-function classify(desc){
+function classify(desc,amount){
   for(const [re,r] of RULES) if(re.test(desc)) return Object.assign({},r);
-  return {t:'expense',c:'Прочее'};
+  return amount<0?{t:'expense',c:'Прочее'}:{t:'income',c:'Прочие доходы'};
 }
 
 /* ---------- PDF импорт ---------- */
@@ -146,8 +147,13 @@ async function extractPdfText(file){
   return out;
 }
 const PDFRE=/(\d{2}\.\d{2}\.\d{4})\s+(\d{2}:\d{2})\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}:\d{2})\s+([+-][\d\s]+[.,]\d{2})\s*₽\s+([+-][\d\s]+[.,]\d{2})\s*₽\s+(.+?)\s+(\d{4}|—)(?=\s\d{2}\.\d{2}\.\d{4}\s\d{2}:\d{2}|\s*Пополнения:|\s*$)/g;
+const PDF_BOIL1=/АО\s*«ТБанк»\s*универсальная\s*лицензия\s*Банка\s*России\s*№\s*2673,?\s*к\/с\s*30101810145250000974\s*в\s*ГУ\s*Банка\s*России\s*по\s*ЦФО\s*БИК\s*044525974\s*ИНН\s*7710140679\s*КПП\s*771301001\s*\d{0,2}/g;
+const PDF_BOIL2=/Дата\s+и\s+время\s+операции\s+Дата\s+списания\s+Сумма\s+в\s+валюте\s+операции\s+Сумма\s+операции\s+в\s+валюте\s+карты\s+Описание\s+операции\s+Номер\s+карты/g;
 function parsePdfText(text){
-  const norm=text.replace(/\s+/g,' ').trim(),out=[];
+  let norm=text.replace(/\s+/g,' ').trim();
+  norm=norm.replace(PDF_BOIL1,'').replace(PDF_BOIL2,'');
+  norm=norm.replace(/\s+/g,' ').trim();
+  const out=[];
   let mm;PDFRE.lastIndex=0;
   while((mm=PDFRE.exec(norm))){
     const d=mm[3].split('.').reverse().join('-'),amt=parseFloat(mm[6].replace(/\s/g,'').replace(',','.'));
@@ -161,7 +167,7 @@ async function handlePdf(e){
   try{
     const text=await extractPdfText(f),rows=parsePdfText(text);
     if(!rows.length){alert('Не удалось найти операции в файле. Попробуйте другой PDF или добавьте операции вручную.');return}
-    STAGE=rows.map(r=>Object.assign({date:r.date,amount:r.amount,desc:r.desc,account:STAGE_ACC||'cur'},classify(r.desc)));
+    STAGE=rows.map(r=>Object.assign({date:r.date,amount:r.amount,desc:r.desc,account:STAGE_ACC||'cur'},classify(r.desc,r.amount)));
     TAB='stage';view();
   }catch(err){alert('Не удалось прочитать PDF: '+(err&&err.message||err))}
 }
@@ -188,7 +194,7 @@ function commitStage(){
     else if(r.t==='transfer'){addOp({date:r.date,amount:r.amount,account:r.account,type:'transfer',to:r.to,cat:'',desc:r.desc});
       addOp({date:r.date,amount:-r.amount,account:r.to,type:'transfer',to:r.account,cat:'',desc:'Перевод с «'+ACC[r.account].n+'»'});}
     else if(r.t==='invest'){addOp({date:r.date,amount:r.amount,account:r.account,type:'invest',cat:'',desc:r.desc})}
-    else{addOp({date:r.date,amount:r.amount,account:r.account,type:r.t,cat:r.c,sub:'',desc:r.desc})}
+    else{addOp({date:r.date,amount:r.amount,account:r.account,type:r.t,cat:r.c||(r.t==='income'?'Прочие доходы':'Прочее'),sub:'',desc:r.desc})}
   });
   STAGE=[];TAB='ops';view();
 }
@@ -269,9 +275,25 @@ function accHtml(){
   <h2>Лимит по семейному счёту</h2><div class="card">${D.famLimits.slice().sort((a,b)=>a.from<b.from?1:-1).map(l=>`<div class="item sub">с ${dmy(l.from)}: ${m(l.v)}</div>`).join('')}
   <div class="item"><label class="sub">Новый лимит с 1 числа</label><input class="in" id="famlim" type="number" placeholder="Сумма"><input class="in" id="famfrom" type="date" value="${todayISO().slice(0,8)}01"><button class="btn" id="famsave">Сохранить лимит</button></div></div>`;
 }
+function stageRowHtml(r,i){
+  const typeSel=`<select class="in" data-staget="${i}">
+    <option value="expense"${r.t==='expense'?' selected':''}>Расход</option>
+    <option value="income"${r.t==='income'?' selected':''}>Доход</option>
+    <option value="transfer"${r.t==='transfer'?' selected':''}>Перевод между своими счетами</option>
+    <option value="invest"${r.t==='invest'?' selected':''}>Инвестиции</option>
+  </select>`;
+  let second='';
+  if(r.t==='expense'||r.t==='income'){
+    const opts=(r.t==='income'?CATS_INC:CATS_EXP);
+    second=`<select class="in" data-stagecat="${i}">${opts.map(c=>`<option${c===r.c?' selected':''}>${c}</option>`).join('')}</select>`;
+  }else if(r.t==='transfer'){
+    second=`<select class="in" data-stageto="${i}"><option value=""${!r.to?' selected':''}>Уточню после добавления</option>${Object.keys(ACC).filter(a=>a!==r.account).map(a=>`<option value="${a}"${r.to===a?' selected':''}>${esc(ACC[a].n)}</option>`).join('')}</select>`;
+  }
+  return `<div class="item"><div class="top"><span class="nm">${esc(r.desc)}</span><b class="${cls(r.amount)}">${s(r.amount)}</b></div><div class="top sub"><span>${dmy(r.date)}</span><span class="xr" data-stagedel="${i}">убрать</span></div>${typeSel}${second}</div>`;
+}
 function stageHtml(){
-  return `<h1>Проверьте операции перед добавлением</h1><p class="sub">Найдено ${STAGE.length}. Проверьте суммы и категории, уберите лишнее, затем подтвердите.</p>
-  <div class="card">${STAGE.map((r,i)=>`<div class="item"><div class="top"><span class="nm">${esc(r.desc)}</span><b class="${cls(r.amount)}">${s(r.amount)}</b></div><div class="top sub"><span>${dmy(r.date)}</span><span class="xr" data-stagedel="${i}">убрать</span></div>${r.t==='expense'||r.t==='income'?`<select class="in" data-stagecat="${i}">${(r.t==='income'?CATS_INC:CATS_EXP).map(c=>`<option${c===r.c?' selected':''}>${c}</option>`).join('')}</select>`:`<div class="sub" style="margin-top:6px">${r.t==='transfer'?'Перевод между своими счетами'+(r.to?' → '+ACC[r.to].n:' (уточним после добавления)'):'Пополнение инвестиций'}</div>`}</div>`).join('')}</div>
+  return `<h1>Проверьте операции перед добавлением</h1><p class="sub">Найдено ${STAGE.length}. Для каждой операции выбран тип и категория — проверьте и поправьте при необходимости, затем подтвердите.</p>
+  <div class="card">${STAGE.map((r,i)=>stageRowHtml(r,i)).join('')}</div>
   <button class="btn" id="stagecommit">Добавить все операции</button>
   <button class="btn ghost" id="stagecancel">Отменить</button>`;
 }
@@ -294,6 +316,15 @@ function bindStage(){
   $('stagecommit').onclick=commitStage;
   $('stagecancel').onclick=()=>{STAGE=[];TAB='ops';view()};
   ov.querySelectorAll('[data-stagecat]').forEach(s=>s.onchange=e=>{STAGE[+e.target.dataset.stagecat].c=e.target.value});
+  ov.querySelectorAll('[data-stageto]').forEach(s=>s.onchange=e=>{STAGE[+e.target.dataset.stageto].to=e.target.value||null});
+  ov.querySelectorAll('[data-staget]').forEach(s=>s.onchange=e=>{
+    const i=+e.target.dataset.staget,r=STAGE[i],nt=e.target.value;
+    r.t=nt;
+    if(nt==='transfer'){r.to=r.to||null}
+    else if(nt==='expense'&&!CATS_EXP.includes(r.c))r.c=CATS_EXP[0];
+    else if(nt==='income'&&!CATS_INC.includes(r.c))r.c=CATS_INC[0];
+    view();
+  });
   ov.querySelectorAll('[data-stagedel]').forEach(b=>b.onclick=e=>{STAGE.splice(+e.target.dataset.stagedel,1);view()});
 }
 function bindMain(){
