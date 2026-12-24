@@ -77,7 +77,7 @@ const CATS_INC=['Зарплата','Декретные','Переводы от �
 const START='2026-01-01';
 
 let PIN='',D=null; // D = decrypted data object
-function blank(){return {ops:[],budgets:{},credLimit:50000,famLimits:[{from:'2026-12-01',v:120000}],bkAt:0}}
+function blank(){return {ops:[],budgets:{},credLimit:50000,famLimits:[{from:'2026-12-01',v:120000}],openBal:{cur:0,cred:0,fam:0,sav:0},bkAt:0}}
 
 const te=new TextEncoder(),td=new TextDecoder();
 const b64=u=>btoa(String.fromCharCode(...u)),ub=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
@@ -103,7 +103,7 @@ function lock(msg){
     const pin=$('pin').value,msgE=$('msg');
     if(!PINRE.test(pin)){msgE.textContent='PIN — не короче 6 цифр.';return}
     try{
-      if(has){D=JSON.parse(await unseal(getBlob(),pin));PIN=pin}
+      if(has){D=JSON.parse(await unseal(getBlob(),pin));D.openBal=D.openBal||{cur:0,cred:0,fam:0,sav:0};PIN=pin}
       else{if(pin!==$('pin2').value){msgE.textContent='PIN не совпадает.';return}D=blank();PIN=pin;await save()}
     }catch(e){msgE.textContent='Неверный PIN.';return}
     start();
@@ -238,7 +238,7 @@ function homeHtml(){
   <button class="btn ghost" data-tab="more">Настроить план по категориям</button>`;
 }
 function credBalance(){
-  return -D.ops.filter(o=>o.account==='cred'&&o.date>=START).reduce((x,o)=>x+o.amount,0);
+  return (D.openBal.cred||0)-D.ops.filter(o=>o.account==='cred'&&o.date>=START).reduce((x,o)=>x+o.amount,0);
 }
 function famStatus(ym){
   const lims=D.famLimits.slice().sort((a,b)=>a.from<b.from?-1:1);
@@ -258,9 +258,10 @@ function opsHtml(){
 }
 function accHtml(){
   return `<h1>Счета</h1><div class="card">${Object.keys(ACC).map(a=>{
-    const bal=sumBy(D.ops.filter(o=>o.date>=START),o=>o.account===a);
+    const bal=(D.openBal[a]||0)+sumBy(D.ops.filter(o=>o.date>=START),o=>o.account===a);
     return `<div class="row" data-accview="${a}"><span>${esc(ACC[a].n)}</span><b>${a==='cred'?'−'+nf.format(credBalance())+'\u00A0₽':m(bal)}</b></div>`;
   }).join('')}</div>
+  <h2>Начальные остатки на ${dmy(START)}</h2><div class="card">${Object.keys(ACC).map(a=>`<div class="item"><label class="sub">${esc(ACC[a].n)}${a==='cred'?' (сколько уже должны по кредитке на эту дату)':''}</label><input class="in" data-openbal="${a}" type="number" inputmode="decimal" value="${D.openBal[a]||''}" placeholder="0"></div>`).join('')}<div class="item"><button class="btn" id="openbalsave" style="margin-top:0">Сохранить остатки</button></div></div>
   <h2>Загрузить выписку (PDF)</h2><div class="card"><div class="item"><label class="sub">Счёт</label><select class="in" id="pdfacc"><option value="cur">Текущий</option><option value="cred">Кредитная карта</option><option value="sav">Накопительный</option></select><button class="btn" id="pdfbtn">Выбрать файл PDF</button></div></div>
   <h2>Семейный счёт (скриншоты)</h2><div class="card"><div class="item">
    <button class="btn ghost" id="ocrbtn">Распознать скриншот</button>
@@ -346,6 +347,7 @@ function bindMain(){
       TAB='home';view();
     };
     $('credsave').onclick=()=>{D.credLimit=+$('credlim').value||0;save();view()};
+    const obs=$('openbalsave');if(obs)obs.onclick=()=>{document.querySelectorAll('[data-openbal]').forEach(i=>{const a=i.dataset.openbal;D.openBal[a]=a==='cred'?Math.abs(+i.value||0):(+i.value||0)});save();view()};
     $('famsave').onclick=()=>{const v=+$('famlim').value,d=$('famfrom').value;if(v&&d){D.famLimits.push({from:d,v});save();view()}};
   }
   if(TAB==='more'){
