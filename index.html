@@ -6,7 +6,6 @@
 <meta name="robots" content="noindex">
 <title>Мои финансы</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/4.1.1/tesseract.min.js"></script>
 <style>
 :root{--bg:#F2F4F1;--card:#fff;--ink:#16211D;--mute:#6B7771;--line:#E3E8E4;--up:#0F7B5F;--dn:#C23B22;--track:#E6EBE7;color-scheme:light;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -57,7 +56,6 @@ select.in{-webkit-appearance:none;appearance:none}
  <button data-tab="more">Ещё</button>
 </nav>
 <input type="file" id="fi" accept="application/pdf" hidden>
-<input type="file" id="ii" accept="image/*" hidden>
 <script>
 const $=id=>document.getElementById(id),app=$('app'),ov=$('ov');
 const nf=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -142,7 +140,15 @@ async function extractPdfText(file){
   let out='';
   for(let i=1;i<=doc.numPages;i++){
     const page=await doc.getPage(i),tc=await page.getTextContent();
-    out+=tc.items.map(it=>it.str).join(' ')+' ';
+    const items=tc.items.map(it=>({x:it.transform[4],y:it.transform[5],str:it.str})).filter(it=>it.str&&it.str.trim()!=='');
+    items.sort((a,b)=>b.y-a.y||a.x-b.x);
+    const lines=[];let cur=null,curY=null;
+    items.forEach(it=>{
+      if(curY===null||Math.abs(it.y-curY)>2.5){cur=[];lines.push(cur);curY=it.y}
+      cur.push(it);
+    });
+    lines.forEach(line=>{line.sort((a,b)=>a.x-b.x);out+=line.map(it=>it.str).join(' ')+'\n'});
+    out+='\n';
   }
   return out;
 }
@@ -175,18 +181,7 @@ let STAGE_ACC='cur';
 function importPdfFor(acc){STAGE_ACC=acc;$('fi').click()}
 
 /* ---------- OCR для скриншотов (семейная карта) ---------- */
-async function handleImg(e){
-  const f=e.target.files[0];if(!f)return;e.target.value='';
-  const msg=$('ocrmsg');if(msg)msg.textContent='Распознаю…';
-  try{
-    if(typeof Tesseract==='undefined')throw new Error('Распознавание недоступно');
-    const {data}=await Tesseract.recognize(f,'rus+eng');
-    $('ocrtext').value=data.text;
-    const am=data.text.match(/[-+]?\d[\d\s]{0,7},?\d{0,2}\s*[₽PР]\b/);
-    if(am){const v=parseFloat(am[0].replace(/[^\d,.-]/g,'').replace(',','.'));if(v&&$('fa'))$('fa').value=Math.abs(v)}
-    if(msg)msg.textContent='Готово. Это лучшее, что смогло распознать браузерное OCR по такому мелкому тексту. Сверьте сумму и остальные поля, при ошибке — впишите вручную. Снимок одной операции (например, открыть её отдельную карточку в приложении банка) распознаётся заметно точнее, чем список.';
-  }catch(err){if(msg)msg.textContent='Не удалось распознать: '+(err&&err.message||err)+'. Заполните поля вручную.'}
-}
+
 
 /* ---------- операции: добавление/разрешение переводов ---------- */
 function addOp(o){D.ops.push(Object.assign({id:Date.now()+Math.random().toString(16).slice(2)},o));save()}
@@ -208,7 +203,7 @@ function resolveTransfer(id,to){
 }
 
 /* ---------- отрисовка ---------- */
-let TAB='home';
+let TAB='home';let OPS_FILTER='all';const PAGES={};let ACCVIEW=null;
 function monthOps(ym){return D.ops.filter(o=>ymOf(o.date)===ym)}
 function sumBy(ops,pred){return ops.filter(pred).reduce((x,o)=>x+o.amount,0)}
 function curYM(){return SEL_YM||todayISO().slice(0,7)}
@@ -226,12 +221,13 @@ function homeHtml(){
     const v=byCat[c],bud=+D.budgets[c]||0,over=bud&&v>bud,p=bud?Math.min(100,v/bud*100):0;
     return `<div class="item"><div class="top"><span>${esc(c)}</span><b>${m(v)}${bud?' / '+m(bud):''}</b></div>${bud?`<div class="bar${over?' over':''}"><b style="width:${Math.max(p,2)}%"></b></div>`:''}</div>`;
   }).join('')||'<div class="item sub">Трат пока нет</div>';
-  const cred=credBalance(),fam=famStatus(ym);
+  const cred=credBalance(),fam=famStatus(ym),savBal=(D.openBal.sav||0)+sumBy(D.ops.filter(o=>o.date>=START),o=>o.account==='sav');
   return `<h1>Мои финансы</h1>${monthSeg()}
   <div class="card" style="margin-top:12px">
    <div class="item"><div class="top"><span>Траты за месяц</span><b class="dn">${m(exp)}</b></div></div>
    <div class="item"><div class="top"><span>Доходы за месяц</span><b class="up">${m(inc)}</b></div></div>
   </div>
+  <h2>Резерв (Накопительный счёт)</h2><div class="card"><div class="item"><div class="top"><span>Остаток</span><b>${m(savBal)}</b></div></div></div>
   <h2>Кредитная карта</h2><div class="card"><div class="item"><div class="top"><span>Должны из лимита ${m(D.credLimit)}</span><b class="${cred>0?'dn':''}">${cred>0?'−'+nf.format(cred)+'\u00A0₽':'0,00 ₽'}</b></div><div class="bar${cred>D.credLimit?' over':''}"><b style="width:${Math.max(Math.min(cred/D.credLimit*100,100),0)}%"></b></div></div></div>
   <h2>Семейный счёт (лимит мужа)</h2><div class="card"><div class="item"><div class="top"><span>Потрачено из ${m(fam.limit)} (${ym})</span><b class="${fam.spent>fam.limit?'dn':''}">${m(fam.spent)}</b></div><div class="bar${fam.spent>fam.limit?' over':''}"><b style="width:${Math.max(Math.min(fam.spent/fam.limit*100,100),0)}%"></b></div></div></div>
   <h2>План / факт по категориям</h2><div class="card">${rows}</div>
@@ -247,14 +243,29 @@ function famStatus(ym){
   const spent=-sumBy(monthOps(ym),o=>o.account==='fam'&&o.type==='expense');
   return {limit,spent};
 }
+function opsRowHtml(o,showAcc){
+  return `<div class="item"><div class="top"><span class="nm">${esc(o.desc||o.cat||'')}${o.cat?' · '+esc(o.cat)+(o.sub?' · '+esc(o.sub):''):''}</span><b class="${cls(o.amount)}">${s(o.amount)}</b></div><div class="top sub"><span>${dmy(o.date)}${showAcc?' · '+esc(ACC[o.account].n):''}${o.type==='transfer'?' · перевод':o.type==='invest'?' · инвестиции':''}</span><span class="xr" data-editop="${o.id}">изменить</span></div></div>`;
+}
+function pendingHtml(filterAcc){
+  const pend=D.ops.filter(o=>o.type==='transfer_pending'&&(filterAcc==='all'||o.account===filterAcc));
+  if(!pend.length)return '';
+  return `<h2>Нужно уточнить переводы (${pend.length})</h2><div class="card">${pend.map(o=>`<div class="item"><div class="top"><span>${esc(o.desc)}</span><b>${s(o.amount)}</b></div><div class="sub">${dmy(o.date)} · ${esc(ACC[o.account].n)}</div><label class="sub">Куда ушёл / откуда пришёл перевод</label><select class="in" data-resolve="${o.id}"><option value="">Выбрать счёт…</option>${Object.keys(ACC).filter(a=>a!==o.account).map(a=>`<option value="${a}">${esc(ACC[a].n)}</option>`).join('')}</select></div>`).join('')}</div>`;
+}
+function opsListHtml(filterAcc,pageKey,withToggle){
+  const full=D.ops.filter(o=>o.type!=='transfer_pending'&&(filterAcc==='all'||o.account===filterAcc)).slice().sort((a,b)=>a.date<b.date?1:-1);
+  const page=PAGES[pageKey]||0,list=full.slice(0,10+50*page);
+  const more=full.length>list.length?`<div class="item xr sub" data-more="${pageKey}" style="text-align:center">Показать ещё (${full.length-list.length})</div>`:'';
+  const toggle=withToggle?`<div class="seg">${[['all','Все счета']].concat(Object.keys(ACC).map(a=>[a,ACC[a].n])).map(x=>`<button data-filteracc="${x[0]}" aria-pressed="${x[0]===OPS_FILTER}">${x[1]}</button>`).join('')}</div>`:'';
+  return `${toggle}${pendingHtml(filterAcc)}<h2>Операции</h2><div class="card">${list.length?list.map(o=>opsRowHtml(o,filterAcc==='all')).join('')+more:'<div class="item sub">Операций нет</div>'}</div>`;
+}
 function opsHtml(){
-  const pend=D.ops.filter(o=>o.type==='transfer_pending');
-  const list=D.ops.filter(o=>o.type!=='transfer_pending').slice().sort((a,b)=>a.date<b.date?1:-1).slice(0,60);
-  const row=o=>`<div class="item"><div class="top"><span class="nm">${esc(o.desc||o.cat||'')}${o.cat?' · '+esc(o.cat)+(o.sub?' · '+esc(o.sub):''):''}</span><b class="${cls(o.amount)}">${s(o.amount)}</b></div><div class="top sub"><span>${dmy(o.date)} · ${esc(ACC[o.account].n)}${o.type==='transfer'?' · перевод':o.type==='invest'?' · инвестиции':''}</span><span class="xr" data-editop="${o.id}">изменить</span></div></div>`;
   return `<h1>Операции</h1>
   <button class="btn" data-addop="1">Добавить операцию вручную</button>
-  ${pend.length?`<h2>Нужно уточнить переводы (${pend.length})</h2><div class="card">${pend.map(o=>`<div class="item"><div class="top"><span>${esc(o.desc)}</span><b>${s(o.amount)}</b></div><div class="sub">${dmy(o.date)} · ${esc(ACC[o.account].n)}</div><label class="sub">Куда ушёл / откуда пришёл перевод</label><select class="in" data-resolve="${o.id}"><option value="">Выбрать счёт…</option>${Object.keys(ACC).filter(a=>a!==o.account).map(a=>`<option value="${a}">${esc(ACC[a].n)}</option>`).join('')}</select></div>`).join('')}</div>`:''}
-  <h2>Последние операции</h2><div class="card">${list.map(row).join('')||'<div class="item sub">Операций нет</div>'}</div>`;
+  ${opsListHtml(OPS_FILTER,'main',true)}`;
+}
+function accopsHtml(){
+  const a=ACCVIEW,bal=(D.openBal[a]||0)+sumBy(D.ops.filter(o=>o.date>=START),o=>o.account===a);
+  return `<button class="lnk" id="accback">‹ Все счета</button><h1>${esc(ACC[a].n)}</h1><div class="big" style="font-size:30px">${a==='cred'?'−'+nf.format(credBalance())+'\u00A0₽':m(bal)}</div>${opsListHtml(a,'acc_'+a,false)}`;
 }
 function accHtml(){
   return `<h1>Счета</h1><div class="card">${Object.keys(ACC).map(a=>{
@@ -263,10 +274,8 @@ function accHtml(){
   }).join('')}</div>
   <h2>Начальные остатки на ${dmy(START)}</h2><div class="card">${Object.keys(ACC).map(a=>`<div class="item"><label class="sub">${esc(ACC[a].n)}${a==='cred'?' (сколько уже должны по кредитке на эту дату)':''}</label><input class="in" data-openbal="${a}" type="number" inputmode="decimal" value="${D.openBal[a]||''}" placeholder="0"></div>`).join('')}<div class="item"><button class="btn" id="openbalsave" style="margin-top:0">Сохранить остатки</button></div></div>
   <h2>Загрузить выписку (PDF)</h2><div class="card"><div class="item"><label class="sub">Счёт</label><select class="in" id="pdfacc"><option value="cur">Текущий</option><option value="cred">Кредитная карта</option><option value="sav">Накопительный</option></select><button class="btn" id="pdfbtn">Выбрать файл PDF</button></div></div>
-  <h2>Семейный счёт (скриншоты)</h2><div class="card"><div class="item">
-   <button class="btn ghost" id="ocrbtn">Распознать скриншот</button>
-   <div class="sub" id="ocrmsg" style="margin-top:8px"></div>
-   <label class="sub">Распознанный текст (для справки)</label><textarea class="in" id="ocrtext" rows="4" readonly></textarea>
+  <h2>Семейный счёт (по скриншотам, вручную)</h2><div class="card"><div class="item">
+   <p class="sub">Автораспознавание скриншотов убрали: оно слишком часто ошибалось. Смотрите на скриншот и впишите данные сами, это быстрее и надёжнее.</p>
    <label class="sub">Дата</label><input class="in" id="fd" type="date" value="${todayISO()}">
    <label class="sub">Сумма (расход — просто число, напр. 1279.20)</label><input class="in" id="fa" type="number" inputmode="decimal">
    <label class="sub">Описание</label><input class="in" id="fdesc" type="text" placeholder="Например, БЕЛКА ПАРК">
@@ -310,6 +319,7 @@ function moreHtml(){
 function redraw(){view()}
 function view(){
   if(TAB==='stage'){ov.hidden=false;ov.innerHTML=stageHtml();bindStage();return}
+  if(TAB==='accops'){ov.hidden=false;ov.innerHTML=accopsHtml();bindMain();return}
   ov.hidden=true;nav(true);
   app.innerHTML=TAB==='home'?homeHtml():TAB==='ops'?opsHtml():TAB==='acc'?accHtml():moreHtml();
   document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===TAB)));
@@ -333,13 +343,16 @@ function bindStage(){
 function bindMain(){
   document.querySelectorAll('.tb button,[data-tab]').forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;view()});
   document.querySelectorAll('[data-ym]').forEach(b=>b.onclick=()=>{SEL_YM=b.dataset.ym;view()});
+  document.querySelectorAll('[data-resolve]').forEach(s=>s.onchange=e=>{if(e.target.value)resolveTransfer(e.target.dataset.resolve,e.target.value)});
+  document.querySelectorAll('[data-filteracc]').forEach(b=>b.onclick=()=>{OPS_FILTER=b.dataset.filteracc;PAGES.main=0;view()});
+  document.querySelectorAll('[data-more]').forEach(b=>b.onclick=()=>{PAGES[b.dataset.more]=(PAGES[b.dataset.more]||0)+1;view()});
+  document.querySelectorAll('[data-editop]').forEach(b=>b.onclick=()=>editOpForm(b.dataset.editop));
+  const accback=$('accback');if(accback)accback.onclick=()=>{TAB='acc';ACCVIEW=null;view()};
   if(TAB==='ops'){
-    document.querySelectorAll('[data-resolve]').forEach(s=>s.onchange=e=>{if(e.target.value)resolveTransfer(e.target.dataset.resolve,e.target.value)});
     const ab=document.querySelector('[data-addop]');if(ab)ab.onclick=manualOpForm;
   }
   if(TAB==='acc'){
     $('pdfbtn').onclick=()=>importPdfFor($('pdfacc').value);
-    $('ocrbtn').onclick=()=>$('ii').click();
     $('fcat').onchange=e=>$('fsubwrap').style.display=e.target.value==='Дочка'?'block':'none';
     $('faddbtn').onclick=()=>{
       const a=parseFloat($('fa').value);if(!a){alert('Укажите сумму.');return}
@@ -358,6 +371,44 @@ function bindMain(){
     $('bkc').onclick=async()=>{const p=$('bkp').value;if(p.length<8){bm('Фраза не короче 8 символов.');return}const text='FINBK1:'+await seal(JSON.stringify(D),p);try{await navigator.clipboard.writeText(text);bm('Скопировано.')}catch(e){bm('Не удалось скопировать.')}};
     $('bki').onclick=async()=>{const p=$('bkp').value,t=$('bkt').value.trim();if(!t.startsWith('FINBK1:')){bm('Это не похоже на копию.');return}try{D=JSON.parse(await unseal(t.slice(7),p));await save();bm('Восстановлено.');view()}catch(e){bm('Неверная фраза или повреждённая копия.')}};
   }
+}
+function editOpForm(id){
+  const o=D.ops.find(x=>x.id===id);if(!o)return;
+  const isSpecial=o.type==='transfer'||o.type==='invest';
+  let html=`<h1>Изменить операцию</h1>`;
+  if(isSpecial){
+    html+=`<p class="sub">${o.type==='transfer'?'Это перевод между счетами: изменения затронут только эту сторону операции, парная запись на другом счёте останется прежней.':'Пополнение инвестиций не делится по категориям.'}</p>
+    <label class="sub">Дата</label><input class="in" id="eDate" type="date" value="${o.date}">
+    <label class="sub">Сумма</label><input class="in" id="eAmt" type="number" inputmode="decimal" value="${Math.abs(o.amount)}">
+    <label class="sub">Описание</label><input class="in" id="eDesc" type="text" value="${esc(o.desc||'')}">`;
+  }else{
+    html+=`<label class="sub">Счёт</label><select class="in" id="eAcc">${Object.keys(ACC).map(a=>`<option value="${a}"${a===o.account?' selected':''}>${esc(ACC[a].n)}</option>`).join('')}</select>
+    <label class="sub">Тип</label><select class="in" id="eType"><option value="expense"${o.type==='expense'?' selected':''}>Расход</option><option value="income"${o.type==='income'?' selected':''}>Доход</option></select>
+    <label class="sub">Дата</label><input class="in" id="eDate" type="date" value="${o.date}">
+    <label class="sub">Сумма</label><input class="in" id="eAmt" type="number" inputmode="decimal" value="${Math.abs(o.amount)}">
+    <label class="sub">Категория</label><select class="in" id="eCat">${(o.type==='income'?CATS_INC:CATS_EXP).map(c=>`<option${c===o.cat?' selected':''}>${c}</option>`).join('')}</select>
+    <div id="eSubWrap" style="display:${o.cat==='Дочка'?'block':'none'}"><label class="sub">Подкатегория</label><select class="in" id="eSub">${SUB_KID.map(c=>`<option${c===o.sub?' selected':''}>${c}</option>`).join('')}</select></div>
+    <label class="sub">Описание</label><input class="in" id="eDesc" type="text" value="${esc(o.desc||'')}">`;
+  }
+  html+=`<button class="btn" id="eSave">Сохранить</button><button class="btn ghost" id="eDel">Удалить операцию</button><button class="btn ghost" id="eCancel">Отмена</button>`;
+  ov.hidden=false;ov.innerHTML=html;
+  $('eCancel').onclick=()=>{ov.hidden=true;view()};
+  if(!isSpecial){
+    $('eType').onchange=e=>{$('eCat').innerHTML=(e.target.value==='income'?CATS_INC:CATS_EXP).map(c=>`<option>${c}</option>`).join('')};
+    $('eCat').onchange=e=>{$('eSubWrap').style.display=e.target.value==='Дочка'?'block':'none'};
+  }
+  $('eSave').onclick=()=>{
+    const a=Math.abs(parseFloat($('eAmt').value)||0);if(!a){alert('Укажите сумму.');return}
+    o.date=$('eDate').value;o.desc=$('eDesc').value;
+    if(!isSpecial){
+      o.account=$('eAcc').value;o.type=$('eType').value;o.cat=$('eCat').value;o.sub=o.cat==='Дочка'?$('eSub').value:'';
+      o.amount=o.type==='expense'?-a:a;
+    }else{
+      o.amount=o.amount<0?-a:a;
+    }
+    save();ov.hidden=true;TAB=ACCVIEW?'accops':'ops';view();
+  };
+  $('eDel').onclick=()=>{if(confirm('Удалить операцию?')){D.ops=D.ops.filter(x=>x.id!==id);save();ov.hidden=true;TAB=ACCVIEW?'accops':'ops';view()}};
 }
 function manualOpForm(){
   const html=`<h1>Новая операция</h1>
@@ -383,9 +434,9 @@ function manualOpForm(){
   };
 }
 document.addEventListener('click',e=>{
-  const av=e.target.closest('[data-accview]');if(av){/* placeholder: could filter ops by account later */}
+  const av=e.target.closest('[data-accview]');if(av){ACCVIEW=av.dataset.accview;TAB='accops';view()}
 });
-$('fi').onchange=handlePdf;$('ii').onchange=handleImg;
+$('fi').onchange=handlePdf;
 function start(){TAB='home';view()}
 lock();
 </script>
